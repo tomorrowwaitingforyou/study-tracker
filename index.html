@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEET + CBSE Study Tracker</title>
+<style>
+:root{--ink:#1d2330;--mute:#6b7280;--line:#d6dbe3;--acc:#2563eb;--ok:#15803d;--bad:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;color:var(--ink);background:#f5f7fb;font-size:16px;line-height:1.4}
+header{background:#fff;border-bottom:1px solid var(--line);padding:10px 12px;position:sticky;top:0;z-index:5}
+nav{display:flex;flex-wrap:wrap;gap:12px}nav a{color:var(--acc);text-decoration:none;font-size:14px}
+main{padding:12px;max-width:900px;margin:auto}
+.card,.task,.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+.task{border-left:6px solid #9ca3af}.task.overdue{border-left-color:var(--bad)}.task.done{opacity:.6}
+button,input,select,textarea{font:inherit;padding:7px;border:1px solid #b8c0cc;border-radius:7px;max-width:100%}
+button{cursor:pointer;margin:4px 4px 0 0;background:#fff}button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+.muted{color:var(--mute);font-size:13px}.bar{height:10px;background:#e5e7eb;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ok)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.kpi b{display:block;font-size:24px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cell{background:white;border:1px solid var(--line);border-radius:6px;min-height:58px;padding:5px;font-size:12px;text-decoration:none;color:var(--ink)}.cell.test{background:#fdf2f8;border-color:#be185d}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border:1px solid var(--line);padding:7px;text-align:left}
+@media(max-width:520px){body{font-size:15px}.grid{gap:2px}.cell{font-size:10px;min-height:48px;padding:3px}}
+@media print{header,.noprint,button{display:none!important}body{background:white}main{max-width:none;padding:0}.card,.task{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><nav>
+<a href="#today">Today</a><a href="#week">Week</a><a href="#month">Month</a><a href="#tests">NEET tests</a><a href="#backlog">Backlog</a><a href="#progress">Progress</a><a href="#settings">Settings</a><a href="#print">Print</a>
+</nav></header>
+<main id="app">Loading tracker…</main>
+<script>
+'use strict';
+const KEY='neet-cbse-tracker-v1', START='2026-12-01', END='2027-04-30';
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const date=s=>new Date(s+'T00:00:00');
+const iso=d=>d.toISOString().slice(0,10);
+const add=(s,n)=>{const d=date(s);d.setDate(d.getDate()+n);return iso(d)};
+const monday=s=>add(s,-((date(s).getDay()+6)%7));
+const fmt=s=>date(s).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+const short=s=>date(s).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+const pct=(a,b)=>b?Math.round(100*a/b):0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tests=[
+[1,'2027-01-03','Semi Major 1','BTS 1 syllabus'],[2,'2027-01-17','Semi Major 2','BTS 2 syllabus'],
+[3,'2027-01-31','Semi Major 3','BTS 3 syllabus'],[4,'2027-02-14','Semi Major 4','BTS 4 syllabus'],
+[5,'2027-02-21','Semi Major 5','Complete NCERT Class 11'],[6,'2027-02-28','Semi Major 6','Complete NCERT Class 12'],
+...[['2027-03-07',7],['2027-03-14',8],['2027-03-21',9],['2027-03-24',10],['2027-03-28',11],['2027-03-31',12],['2027-04-04',13],['2027-04-07',14],['2027-04-11',15],['2027-04-14',16],['2027-04-18',17],['2027-04-21',18],['2027-04-25',19]].map(([d,n])=>[n,d,'Major Test '+(n-6),'Full syllabus']),
+[20,'2027-04-28','Test 20','Full syllabus — verify details']
+];
+const routine=[
+['NEET MCQs/PYQs practice (100 mixed questions)','NEET',60,[1,2,3,4,5,6]],
+['Biology quick revision (NCERT line-by-line)','Biology',20,[1,2,3,4,5,6]],
+['Formula sheets: Physics + Chemistry','Formula sheets',30,[1,4]],
+['English Core writing and literature','English Core',45,[2,4,6]],
+['Physical Education theory','Physical Education',45,[1,3,5]],
+['Write up one lab experiment','Lab manual',30,[3,6]],
+['Weekly backlog-clearing session','Backlog',90,[6]]
+];
+let state;
+function fresh(){
+ const s={tasks:[],scores:{},seq:0,settings:{coachingMinutes:0,boardDates:[]},tracker:{lab:{done:0,total:0},physics:{done:0,total:0},chemistry:{done:0,total:0},biology:{done:0,total:0}}};
+ const begin=today()>START?today():START;
+ const addTask=t=>s.tasks.push({...t,id:'t'+(++s.seq),status:'open',notes:'',moves:0,created:t.date});
+ for(let d=begin;d<=END;d=add(d,1)){
+  if(s.settings.boardDates.includes(d)||tests.some(t=>t[1]===d))continue;
+  routine.forEach(([title,subject,min,days])=>{if(days.includes(date(d).getDay()))addTask({title,subject,min,date:d,priority:subject==='NEET'?'High':'Normal'});});
+ }
+ tests.forEach(([n,d,type,scope])=>{if(d<begin)return;addTask({title:`NEET BTS ${n}: ${type} (2:00–5:00 PM)`,subject:'NEET',min:180,date:d,priority:'High',fixed:true,kind:'test'});addTask({title:`BTS ${n} test analysis and error log`,subject:'NEET',min:120,date:add(d,1),priority:'High'});});
+ return s;
+}
+function save(){localStorage.setItem(KEY,JSON.stringify(state))}
+function load(){try{const x=JSON.parse(localStorage.getItem(KEY));return x&&Array.isArray(x.tasks)&&x.settings?x:null}catch{return null}}
+function isOpen(t){return t.status==='open'||t.status==='pending'}
+function overdue(t){return isOpen(t)&&t.date<today()}
+function capacity(d){if(state.settings.boardDates.includes(d)||tests.some(t=>t[1]===d))return 0;return 600-state.settings.coachingMinutes}
+function mins(d){return state.tasks.filter(t=>t.date===d&&t.status!=='dropped').reduce((n,t)=>n+t.min,0)}
+function taskHTML(t){
+ const od=overdue(t),cls=`task ${od?'overdue':''} ${t.status==='done'?'done':''}`;
+ return `<div class="${cls}"><b>${esc(t.title)}</b><div class="muted">${esc(t.subject)} · ${t.min} min · ${fmt(t.date)} · ${t.priority||'Normal'}${t.fixed?' · FIXED':''}${t.status==='pending'?' · Pending: '+esc(t.reason):''}</div>
+ ${t.status==='done'?`<button onclick="toggleTask('${t.id}')">Undo</button>`:`<button class="primary" onclick="toggleTask('${t.id}')">✓ Done</button>`}
+ ${od&&!t.fixed?`<button onclick="moveTask('${t.id}')">Move forward</button><button onclick="pendingTask('${t.id}')">Keep pending</button><button onclick="dropTask('${t.id}')">Drop</button>`:''}
+ <input aria-label="Task notes" placeholder="Add notes" value="${esc(t.notes)}" onchange="updateNote('${t.id}',this.value)" style="display:block;width:100%;margin-top:7px"></div>`;
+}
+function toggleTask(id){const t=state.tasks.find(x=>x.id===id);if(!t)return;t.status=t.status==='done'?'open':'done';save();render()}
+function updateNote(id,v){const t=state.tasks.find(x=>x.id===id);if(t){t.notes=v;save()}}
+function pendingTask(id){const t=state.tasks.find(x=>x.id===id);if(!t)return;const r=prompt('Why are you keeping this task pending?');if(!r||!r.trim())return;t.status='pending';t.reason=r.trim();save();render()}
+function dropTask(id){const t=state.tasks.find(x=>x.id===id);if(!t)return;const r=prompt('Reason for dropping this task?');if(!r||!r.trim())return;t.status='dropped';t.reason=r.trim();save();render()}
+function moveTask(id){const t=state.tasks.find(x=>x.id===id);if(!t||t.fixed)return;if(t.moves>=2){alert('This task has already been moved twice. Complete, keep pending, or drop it.');return}
+ let d=t.date<today()?today():add(t.date,1),found=null;
+ for(let i=0;i<60&&d<=END;i++,d=add(d,1)){if(capacity(d)-mins(d)>=t.min){found=d;break}}
+ if(!found){alert('No free slot found in the next 60 days.');return}
+ t.date=found;t.moves++;t.status='open';save();render();
+}
+function dayView(d){
+ const list=state.tasks.filter(t=>t.date===d&&t.status!=='dropped').sort((a,b)=>(a.priority==='High'?-1:1));
+ const late=d===today()?state.tasks.filter(overdue):[];
+ const done=list.filter(t=>t.status==='done').length;
+ return `<div class="card"><h2>${fmt(d)}</h2><div class="bar"><i style="width:${pct(done,list.length)}%"></i></div><p class="muted">Completed ${done}/${list.length} · Planned ${mins(d)} min · Study capacity ${Math.max(0,capacity(d))} min</p><a href="#week/${monday(d)}">Week view</a> · <a href="#month/${d.slice(0,7)}">Month view</a></div>
+ ${late.length?`<div class="card"><b>${late.length} overdue tasks</b> — resolve them in Backlog.</div>${late.map(taskHTML).join('')}`:''}
+ ${list.length?list.map(taskHTML).join(''):'<p class="muted">No tasks scheduled for this date.</p>'}`;
+}
+function weekView(m){
+ let out=`<div class="card"><h2>Week of ${fmt(m)}</h2><a href="#week/${add(m,-7)}">← Previous</a> · <a href="#week/${add(m,7)}">Next →</a> · <a href="#print">Print</a></div>`;
+ for(let i=0;i<7;i++){const d=add(m,i),l=state.tasks.filter(t=>t.date===d&&t.status!=='dropped');out+=`<h3><a href="#today/${d}">${fmt(d)}</a></h3>${l.length?l.map(taskHTML).join(''):'<p class="muted">No tasks.</p>'}`}
+ return out;
+}
+function monthView(ym){
+ const [y,m]=ym.split('-').map(Number),count=new Date(y,m,0).getDate(),offset=(new Date(y,m-1,1).getDay()+6)%7;
+ let cells=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="muted" style="text-align:center">${x}</div>`).join('');
+ for(let i=0;i<offset;i++)cells+='<div></div>';
+ for(let n=1;n<=count;n++){const d=`${ym}-${pad(n)}`,l=state.tasks.filter(t=>t.date===d&&t.status!=='dropped'),done=l.filter(t=>t.status==='done').length,istest=tests.some(t=>t[1]===d);cells+=`<a class="cell ${istest?'test':''}" href="#today/${d}"><b>${n}</b>${istest?'<br>TEST':''}<br>${l.length?pct(done,l.length)+'%':''}</a>`}
+ return `<div class="card"><h2>${ym}</h2><a href="#month/${ymPrev(ym)}">← Previous</a> · <a href="#month/${ymNext(ym)}">Next →</a></div><div class="grid">${cells}</div>`;
+}
+function ymPrev(s){const [y,m]=s.split('-').map(Number);return m===1?`${y-1}-12`:`${y}-${pad(m-1)}`}
+function ymNext(s){const [y,m]=s.split('-').map(Number);return m===12?`${y+1}-01`:`${y}-${pad(m+1)}`}
+function testsView(){return tests.map(([n,d,type,scope])=>{const sc=state.scores[n]||{};return `<div class="card"><b>BTS ${n} · ${fmt(d)}</b><div>${esc(type)} · 2:00–5:00 PM</div><div class="muted">Syllabus: ${esc(scope)}</div><p>Score <input type="number" min="0" max="720" value="${sc.score??''}" onchange="score(${n},'score',this.value)" style="width:85px"> / <input type="number" min="1" value="${sc.total??720}" onchange="score(${n},'total',this.value)" style="width:85px"></p><p>Correct <input type="number" min="0" value="${sc.correct??''}" onchange="score(${n},'correct',this.value)" style="width:85px"> Attempted <input type="number" min="0" value="${sc.attempted??''}" onchange="score(${n},'attempted',this.value)" style="width:85px"></p><span class="muted">Accuracy: ${sc.attempted?pct(sc.correct||0,sc.attempted)+'%':'—'}</span></div>`}).join('')}
+function score(n,k,v){state.scores[n]=state.scores[n]||{total:720};state.scores[n][k]=v===''?null:Number(v);save();render()}
+function backlogView(){const l=state.tasks.filter(overdue),p=state.tasks.filter(t=>t.status==='pending');return `<div class="kpis"><div class="kpi">Overdue<b>${l.length}</b></div><div class="kpi">Pending<b>${p.length}</b></div><div class="kpi">Backlog minutes<b>${l.reduce((a,t)=>a+t.min,0)}</b></div></div>${l.length?l.map(taskHTML).join(''):'<p class="muted">No overdue tasks. Great work!</p>'}`}
+function progressView(){
+ const active=state.tasks.filter(t=>t.status!=='dropped'),done=active.filter(t=>t.status==='done').length;
+ const subjects=[...new Set(active.map(t=>t.subject))];
+ return `<div class="kpis"><div class="kpi">Overall completion<b>${pct(done,active.length)}%</b></div><div class="kpi">Tasks completed<b>${done}/${active.length}</b></div><div class="kpi">Overdue<b>${active.filter(overdue).length}</b></div></div><div class="card"><h3>Subject progress</h3>${subjects.map(s=>{const a=active.filter(t=>t.subject===s),d=a.filter(t=>t.status==='done').length;return `<p>${esc(s)}: ${d}/${a.length} (${pct(d,a.length)}%)</p><div class="bar"><i style="width:${pct(d,a.length)}%"></i></div>`}).join('')}</div><div class="card"><h3>Manual trackers</h3>${[['lab','Lab experiments'],['physics','Physics formula sheets'],['chemistry','Chemistry formula sheets'],['biology','Biology revision sheets']].map(([k,l])=>`<p>${l}: ${state.tracker[k].done}/${state.tracker[k].total||'—'} <button onclick="adjust('${k}',1)">+1</button><button onclick="adjust('${k}',-1)">−1</button></p>`).join('')}</div><div class="card"><h3>NEET score trend</h3>${tests.map(([n,d])=>{const x=state.scores[n];return x&&x.score!=null?`<p>BTS ${n}: ${x.score}/${x.total||720} (${pct(x.score,x.total||720)}%)</p>`:''}).join('')||'<p class="muted">Enter scores in NEET tests.</p>'}</div>`;
+}
+function adjust(k,delta){const x=state.tracker[k];x.done=Math.max(0,x.done+delta);if(x.total)x.done=Math.min(x.done,x.total);save();render()}
+function settingsView(){return `<div class="card"><h3>Study capacity</h3><label>Coaching minutes per day <input id="coaching" type="number" min="0" value="${state.settings.coachingMinutes}"></label><p>CBSE board dates (YYYY-MM-DD, comma separated)</p><textarea id="boardDates" rows="3" style="width:100%">${state.settings.boardDates.join(', ')}</textarea><p><button class="primary" onclick="saveSettings()">Save settings</button></p></div><div class="card"><h3>Backup</h3><button onclick="exportBackup()">Export JSON backup</button> <label>Restore backup <input type="file" accept="application/json" onchange="importBackup(this)"></label><p><button onclick="resetTracker()">Reset all tracker data</button></p><p class="muted">Your tracker data is stored in this browser on this device. Export a backup regularly.</p></div>`}
+function saveSettings(){state.settings.coachingMinutes=Math.max(0,Number(document.getElementById('coaching').value)||0);state.settings.boardDates=document.getElementById('boardDates').value.split(/[,\s]+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x));save();render();alert('Settings saved.')}
+function exportBackup(){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.href=u;a.download='neet-cbse-backup.json';a.click();URL.revokeObjectURL(u)}
+function importBackup(input){const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!Array.isArray(x.tasks)||!x.settings)throw Error();state=x;save();render();alert('Backup restored.')}catch{alert('Invalid backup file.')}};r.readAsText(f)}
+function resetTracker(){if(confirm('Erase all tracker data on this device?')){state=fresh();save();render()}}
+function printView(){return `<div class="card"><h2>Daily Study Checklist</h2><p>Date: __________________</p>${['Morning study completed','Coaching attended','DPP reviewed','Board subject revision','NEET MCQs/PYQs practised','Formula sheets revised','Lab manual updated','Error log updated','Tomorrow’s targets planned'].map(x=>`<p>□ ${x}</p>`).join('')}<h3>Today’s targets</h3><p>________________________________________________</p><p>________________________________________________</p><h3>Error log</h3><p>________________________________________________</p><p>________________________________________________</p><button onclick="window.print()">Print this page</button></div>`}
+function render(){
+ const parts=location.hash.replace(/^#/,'').split('/').filter(Boolean),view=parts[0]||'today',arg=parts[1];
+ let html='';
+ if(view==='today')html=dayView(arg||today());
+ else if(view==='week')html=weekView(monday(arg||today()));
+ else if(view==='month')html=monthView(arg||today().slice(0,7));
+ else if(view==='tests')html=testsView();
+ else if(view==='backlog')html=backlogView();
+ else if(view==='progress')html=progressView();
+ else if(view==='settings')html=settingsView();
+ else if(view==='print')html=printView();
+ else html=dayView(today());
+ document.getElementById('app').innerHTML=html;
+}
+state=load()||fresh();save();window.addEventListener('hashchange',render);render();
+</script>
+</body>
+</html>
